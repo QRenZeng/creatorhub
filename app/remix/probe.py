@@ -1,6 +1,7 @@
 """FFmpeg 流元数据探测、硬件编码器自动检测与无感降级、scdet 镜头切点分析与关键帧高速抽取。"""
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import math
 import os
@@ -38,6 +39,26 @@ class MediaProbeError(RuntimeError):
 def ffmpeg_creation_kwargs() -> dict[str, Any]:
     """Windows 下强制隐藏控制台黑框并阻断标准输入挂起。"""
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+
+@lru_cache(maxsize=8)
+def ffmpeg_filter_script_option(exe: str) -> str:
+    """按当前 FFmpeg 支持的语法选择从文件加载复杂滤镜的选项。"""
+    legacy_option = "-filter_complex_script"
+    try:
+        result = subprocess.run(
+            [exe, "-hide_banner", "-h", "full"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=6.0,
+            **ffmpeg_creation_kwargs(),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return legacy_option
+    if result.returncode != 0 or re.search(rb"^\s*-filter_complex_script\s", result.stdout, re.MULTILINE):
+        return legacy_option
+    return "-/filter_complex"
 
 
 def detect_ffmpeg_filters(exe: str | None = None) -> frozenset[str]:
